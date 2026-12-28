@@ -95,9 +95,9 @@ static void gpio_init(void) {
 static void adc1_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
 
-    /* Sample time 239.5 cycles cho kênh 0,1,5,6 */
-    ADC1->SMPR2 &= ~((0x7U << (0 * 3)) | (0x7U << (1 * 3)) | (0x7U << (5 * 3)) | (0x7U << (6 * 3)));
-    ADC1->SMPR2 |=  ((0x7U << (0 * 3)) | (0x7U << (1 * 3)) | (0x7U << (5 * 3)) | (0x7U << (6 * 3)));
+    /* Sample time 239.5 cycles cho kênh 0,1,5,6,8,9 (PA5,PA6,PB0,PB1) */
+    ADC1->SMPR2 &= ~((0x7U << (0 * 3)) | (0x7U << (1 * 3)) | (0x7U << (5 * 3)) | (0x7U << (6 * 3)) | (0x7U << (8 * 3)) | (0x7U << (9 * 3)));
+    ADC1->SMPR2 |=  ((0x7U << (0 * 3)) | (0x7U << (1 * 3)) | (0x7U << (5 * 3)) | (0x7U << (6 * 3)) | (0x7U << (8 * 3)) | (0x7U << (9 * 3)));
 
     ADC1->CR2 |= ADC_CR2_ADON;
     delay_ms(1);

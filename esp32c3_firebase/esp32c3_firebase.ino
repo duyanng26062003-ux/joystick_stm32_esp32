@@ -59,17 +59,17 @@ String firebaseUrl(const char *path) {
 bool firebasePutJson(const char *path, const String &json) {
   if (WiFi.status() != WL_CONNECTED) return false;
   HTTPClient https;
-  secureClient.setInsecure();
   String url = firebaseUrl(path);
   if (!https.begin(secureClient, url)) {
     Serial.println("HTTPS begin fail");
     return false;
   }
+  https.setTimeout(5000);
   https.addHeader("Content-Type", "application/json");
   int code = https.PUT(json);
   String resp = https.getString();
   https.end();
-  Serial.printf("Firebase PUT %d\n", code);
+  Serial.printf("Firebase PUT %s -> %d\n", path, code);
   if (code < 200 || code >= 300) {
     Serial.println(resp);
     return false;
@@ -81,63 +81,129 @@ void setup() {
   Serial.begin(115200);
   delay(500);
   Serial.println("\n=== ESP32-C3 Joystick -> Firebase (REST) ===");
+  // Tăng buffer UART để giảm nguy cơ mất gói khi HTTPS đang block (phải gọi trước begin).
+  STM32Serial.setRxBufferSize(512);
   STM32Serial.begin(STM32_BAUD, SERIAL_8N1, STM32_RX_PIN, STM32_TX_PIN);
   Serial.println("UART STM32: RX=GPIO20 TX=GPIO21 @115200");
+
+  secureClient.setInsecure(); // Firebase REST: bỏ verify cert (đơn giản cho demo)
+
   connectWiFi();
   // ghi trạng thái online lên Firebase
   firebasePutJson("/joystick/status", "{\"state\":\"online\",\"online\":true,\"last_seen\":{\".sv\":\"timestamp\"},\"source\":\"esp32c3\"}");
 }
 
-void handleLine(const String &line) {
+struct ControlState {
+  int roll = 0;
+  int pitch = 0;
+  int yaw = 0;
+  int throttle = 0;
+  int sw1 = 1;
+  int sw2 = 1;
+  bool valid = false;
+};
+
+static ControlState latest;
+static volatile bool hasNewData = false;
+
+static bool parseLine(const String &line, ControlState &out) {
   int roll = 0, pitch = 0, yaw = 0, throttle = 0, sw1 = 1, sw2 = 1;
   int n = sscanf(line.c_str(), "%d,%d,%d,%d,%d,%d", &roll, &pitch, &yaw, &throttle, &sw1, &sw2);
-  if (n != 6) {
-    Serial.print("Parse loi: ");
-    Serial.println(line);
-    return;
-  }
-  Serial.printf("Roll=%d Pitch=%d Yaw=%d Throttle=%d SW1=%d SW2=%d\n",
-                roll, pitch, yaw, throttle, sw1, sw2);
+  if (n != 6) return false;
+  out.roll = roll;
+  out.pitch = pitch;
+  out.yaw = yaw;
+  out.throttle = throttle;
+  out.sw1 = sw1;
+  out.sw2 = sw2;
+  out.valid = true;
+  return true;
+}
 
+static String controlJson(const ControlState &c) {
   String json = "{";
-  json += "\"roll\":" + String(roll);
-  json += ",\"pitch\":" + String(pitch);
-  json += ",\"yaw\":" + String(yaw);
-  json += ",\"throttle\":" + String(throttle);
-  json += ",\"sw1\":" + String(sw1);
-  json += ",\"sw2\":" + String(sw2);
+  json += "\"roll\":" + String(c.roll);
+  json += ",\"pitch\":" + String(c.pitch);
+  json += ",\"yaw\":" + String(c.yaw);
+  json += ",\"throttle\":" + String(c.throttle);
+  json += ",\"sw1\":" + String(c.sw1);
+  json += ",\"sw2\":" + String(c.sw2);
   json += ",\"source\":\"stm32f103c8t6\"";
   json += ",\"ts\":{\".sv\":\"timestamp\"}";
   json += "}";
-
-  if (firebasePutJson("/joystick/current", json)) {
-    Serial.println("Firebase OK -> /joystick/current");
-  } else {
-    Serial.println("Firebase loi");
-  }
+  return json;
 }
 
 void loop() {
-  static String line = "";
-  static unsigned long lastHb = 0;
+  static char lineBuf[96];
+  static size_t lineLen = 0;
+  static unsigned long lastSendMs = 0;
+  static unsigned long lastHbMs = 0;
+  static unsigned long lastWifiCheckMs = 0;
+  const unsigned long SEND_INTERVAL_MS = 150;   // rate-limit Firebase PUT (tránh lag do HTTPS blocking)
+  const unsigned long HEARTBEAT_MS = 2000;
 
+  // Đọc sạch buffer UART, chỉ giữ bản ghi mới nhất (tránh backlog khi HTTPS bị block).
   while (STM32Serial.available()) {
     char c = (char)STM32Serial.read();
     if (c == '\n') {
+      lineBuf[lineLen] = '\0';
+      String line = String(lineBuf);
       line.trim();
-      if (line.length() > 0) handleLine(line);
-      line = "";
+      lineLen = 0;
+      if (line.length() > 0) {
+        ControlState parsed;
+        if (parseLine(line, parsed)) {
+          latest = parsed;
+          hasNewData = true;
+        } else {
+          Serial.print("Parse loi: ");
+          Serial.println(line);
+        }
+      }
     } else if (c != '\r') {
-      line += c;
-      if (line.length() > 100) line = "";
+      if (lineLen < sizeof(lineBuf) - 1) {
+        lineBuf[lineLen++] = c;
+      } else {
+        // dòng quá dài -> bỏ và reset
+        lineLen = 0;
+      }
     }
   }
 
-  if (millis() - lastHb > 2000) {
-    lastHb = millis();
-    Serial.printf("heartbeat alive, rx_avail=%d\n", STM32Serial.available());
-    // keepalive lên Firebase (mỗi 2s). Nếu last_seen ngừng cập nhật >5-10s => offline.
-    String st = "{\"state\":\"online\",\"online\":true,\"rx_avail\":" + String(STM32Serial.available()) + ",\"uptime_ms\":" + String((unsigned long)millis()) + ",\"last_seen\":{\".sv\":\"timestamp\"}}";
+  unsigned long now = millis();
+
+  // Tự kết nối lại WiFi nếu rớt.
+  if (WiFi.status() != WL_CONNECTED && (now - lastWifiCheckMs >= 5000)) {
+    lastWifiCheckMs = now;
+    Serial.println("WiFi mat ket noi, dang reconnect...");
+    WiFi.disconnect();
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  }
+
+  // Chỉ gửi bản mới nhất theo chu kỳ để không làm nghẽn.
+  if (hasNewData && latest.valid && (now - lastSendMs >= SEND_INTERVAL_MS)) {
+    lastSendMs = now;
+    hasNewData = false;
+    Serial.printf("Roll=%d Pitch=%d Yaw=%d Throttle=%d SW1=%d SW2=%d\n",
+                  latest.roll, latest.pitch, latest.yaw, latest.throttle, latest.sw1, latest.sw2);
+    if (firebasePutJson("/joystick/current", controlJson(latest))) {
+      Serial.println("Firebase OK -> /joystick/current");
+    } else {
+      Serial.println("Firebase loi");
+    }
+  }
+
+  if (now - lastHbMs >= HEARTBEAT_MS) {
+    lastHbMs = now;
+    Serial.printf("heartbeat alive, rx_avail=%d, wifi=%s\n",
+                  STM32Serial.available(),
+                  WiFi.status() == WL_CONNECTED ? "OK" : "LOST");
+    String st = "{\"state\":\"" + String(WiFi.status() == WL_CONNECTED ? "online" : "wifi_lost") +
+                "\",\"online\":" + String(WiFi.status() == WL_CONNECTED ? "true" : "false") +
+                ",\"rx_avail\":" + String(STM32Serial.available()) +
+                ",\"uptime_ms\":" + String((unsigned long)now) +
+                ",\"last_seen\":{\".sv\":\"timestamp\"}}";
     firebasePutJson("/joystick/status", st);
   }
 }
