@@ -1,0 +1,26 @@
+# Secrets (keep local)
+esp32c3_firebase/secrets.h
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# STM32 / embedded build outputs
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+*.lst
+build/
+Debug/
+Release/
+
+# Arduino build
+*.eep
