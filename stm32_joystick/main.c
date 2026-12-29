@@ -28,29 +28,34 @@ static void delay_cycles(volatile uint32_t n) {
 }
 
 static void delay_ms(uint32_t ms) {
-    /* xấp xỉ ở 72MHz */
-    while (ms--) delay_cycles(7200);
+    /* xấp xỉ ở 64MHz */
+    while (ms--) delay_cycles(6400);
 }
 
-static void clock_init_72mhz(void) {
-    RCC->CR |= RCC_CR_HSEON;
-    while (!(RCC->CR & RCC_CR_HSERDY));
+static void clock_init_64mhz_hsi(void) {
+    /* Dùng HSI (8MHz nội) để tránh treo nếu board Blue Pill clone không có HSE ổn định.
+     * HSI/2 = 4MHz -> PLL x16 = 64MHz.
+     */
+    RCC->CR |= (1U << 0); /* HSION */
+    while (!(RCC->CR & (1U << 1))); /* HSIRDY */
 
     FLASH->ACR |= FLASH_ACR_PRFTBE;
     FLASH->ACR &= ~(3U << 0);
     FLASH->ACR |= FLASH_ACR_LATENCY_2;
 
-    RCC->CFGR |= RCC_CFGR_PLLSRC;     /* HSE */
-    RCC->CFGR |= RCC_CFGR_PLLMULL9;   /* x9 = 72MHz */
+    /* PLLSRC = 0 (HSI/2), PLLMUL = x16 (1111) */
+    RCC->CFGR &= ~RCC_CFGR_PLLSRC;
+    RCC->CFGR &= ~(0xFU << 18);
+    RCC->CFGR |= RCC_CFGR_PLLMULL16;
 
     RCC->CFGR &= ~(0xFU << 4);
     RCC->CFGR |= RCC_CFGR_HPRE_DIV1;
     RCC->CFGR &= ~(0x7U << 8);
-    RCC->CFGR |= RCC_CFGR_PPRE1_DIV2;
+    RCC->CFGR |= RCC_CFGR_PPRE1_DIV2;  /* 32MHz APB1 */
     RCC->CFGR &= ~(0x7U << 11);
-    RCC->CFGR |= RCC_CFGR_PPRE2_DIV1;
+    RCC->CFGR |= RCC_CFGR_PPRE2_DIV1;  /* 64MHz APB2 */
     RCC->CFGR &= ~(0x3U << 14);
-    RCC->CFGR |= RCC_CFGR_ADCPRE_DIV6; /* 72/6 = 12MHz */
+    RCC->CFGR |= RCC_CFGR_ADCPRE_DIV6; /* 64/6 ~ 10.67MHz */
 
     RCC->CR |= RCC_CR_PLLON;
     while (!(RCC->CR & RCC_CR_PLLRDY));
@@ -123,8 +128,8 @@ static uint16_t adc1_read(uint8_t channel) {
 
 static void usart1_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_USART1EN;
-    /* 72,000,000 / 115200 = 625 = 0x271 */
-    USART1->BRR = 0x0271;
+    /* 64,000,000 / 115200 = 555.56 => mantissa=555 fraction=9 => 0x22B9 */
+    USART1->BRR = 0x22B9;
     USART1->CR1 = 0;
     USART1->CR1 |= USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
 }
@@ -202,7 +207,7 @@ static void send_csv(const ControlData *c) {
 
 int main(void) {
     ControlData ctrl;
-    clock_init_72mhz();
+    clock_init_64mhz_hsi();
     gpio_init();
     adc1_init();
     usart1_init();

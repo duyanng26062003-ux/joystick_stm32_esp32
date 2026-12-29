@@ -47,6 +47,7 @@ typedef struct { __IO uint32_t ACR; __IO uint32_t KEYR; __IO uint32_t OPTKEYR; _
 #define RCC_CFGR_ADCPRE_DIV6 (2U<<14)
 #define RCC_CFGR_PLLSRC    (1U<<16)
 #define RCC_CFGR_PLLMULL9  (7U<<18) /* 0111: PLL x9 */
+#define RCC_CFGR_PLLMULL16 (0xFU<<18) /* 1111: PLL x16 */
 #define RCC_APB2ENR_AFIOEN (1U<<0)
 #define RCC_APB2ENR_IOPAEN (1U<<2)
 #define RCC_APB2ENR_IOPBEN (1U<<3)
