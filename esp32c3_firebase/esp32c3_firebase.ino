@@ -16,6 +16,8 @@
 #include "secrets.example.h"
 #endif
 
+#include "control_state.h" 
+
 static const int STM32_RX_PIN = 20; // nhận từ PB6
 static const int STM32_TX_PIN = 21; // gửi tới PB7
 static const uint32_t STM32_BAUD = 115200;
@@ -98,16 +100,6 @@ void setup() {
   // ghi trạng thái online lên Firebase
   firebasePutJson("/joystick/status", "{\"state\":\"online\",\"online\":true,\"last_seen\":{\".sv\":\"timestamp\"},\"source\":\"esp32c3\"}");
 }
-
-struct ControlState {
-  int roll = 0;
-  int pitch = 0;
-  int yaw = 0;
-  int throttle = 0;
-  int sw1 = 1;
-  int sw2 = 1;
-  bool valid = false;
-};
 
 static ControlState latest;
 static volatile bool hasNewData = false;
