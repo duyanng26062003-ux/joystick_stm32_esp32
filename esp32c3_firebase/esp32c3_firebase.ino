@@ -26,18 +26,56 @@ HardwareSerial STM32Serial(1);
 WiFiClientSecure secureClient;
 
 void connectWiFi() {
-  // Pattern đơn giản (kiểu TienHuynh) - ổn định trên ESP32-C3 Arduino core 3.x
+  // Pattern ổn định cho ESP32-C3 Arduino core 3.x + debug khi không kết nối được.
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.persistent(true);
+
+  // Quét mạng để xác nhận SSID có hiện (ESP32-C3 chỉ bắt được WiFi 2.4GHz).
+  Serial.println("Dang quet WiFi 2.4GHz...");
+  int n = WiFi.scanNetworks();
+  if (n < 0) {
+    Serial.println("Scan loi.");
+  } else {
+    Serial.printf("Tim thay %d mang:\n", n);
+    for (int i = 0; i < n; i++) {
+      Serial.printf("  %d) %s | RSSI=%d dBm | CH=%d | %s\n",
+                    i + 1,
+                    WiFi.SSID(i).c_str(),
+                    WiFi.RSSI(i),
+                    WiFi.channel(i),
+                    (WiFi.encryptionType(i) == WIFI_AUTH_OPEN) ? "OPEN" : "SECURED");
+    }
+  }
+
+  WiFi.disconnect(true); // clear trạng thái cũ/NVS để tránh kẹt kết nối
+  delay(100);
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  Serial.print("Dang ket noi WiFi");
+  Serial.printf("Dang ket noi WiFi: %s\n", WIFI_SSID);
+
+  unsigned long startAttempt = millis();
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
-    Serial.print(".");
+    Serial.printf(".");
+    // Sau 15s không được thì thử lại từ đầu (clear + begin lại).
+    if (millis() - startAttempt > 15000) {
+      Serial.printf("\nChua ket noi duoc (status=%d). Thu lai...\n", WiFi.status());
+      Serial.println("Kiem tra: SSID/pass dung chua? WiFi co phai 2.4GHz khong?");
+      WiFi.disconnect(true);
+      delay(100);
+      WiFi.mode(WIFI_STA);
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      startAttempt = millis();
+    }
   }
+
   Serial.println();
   Serial.println("WiFi connected");
   Serial.print("IP: ");
   Serial.println(WiFi.localIP());
+  Serial.print("RSSI: ");
+  Serial.println(WiFi.RSSI());
 }
 
 String firebaseUrl(const char *path) {
@@ -159,7 +197,7 @@ void loop() {
   // Tự kết nối lại WiFi nếu rớt.
   if (WiFi.status() != WL_CONNECTED && (now - lastWifiCheckMs >= 5000)) {
     lastWifiCheckMs = now;
-    Serial.println("WiFi mat ket noi, dang reconnect...");
+    Serial.printf("WiFi mat ket noi (status=%d), dang reconnect...\n", WiFi.status());
     WiFi.disconnect();
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   }

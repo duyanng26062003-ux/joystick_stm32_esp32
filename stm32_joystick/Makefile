@@ -6,7 +6,7 @@ CC = arm-none-eabi-gcc
 OBJCOPY = arm-none-eabi-objcopy
 SIZE = arm-none-eabi-size
 
-C_SOURCES = main.c startup.c
+C_SOURCES = main.c startup.c uart_driver.c uart_device.c
 LDSCRIPT = STM32F103C8Tx_FLASH.ld
 
 CPU = -mcpu=cortex-m3 -mthumb
