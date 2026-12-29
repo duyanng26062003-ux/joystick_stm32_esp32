@@ -58,6 +58,8 @@ static void clock_init_8mhz_hsi(void) {
 static void gpio_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_IOPAEN | RCC_APB2ENR_IOPBEN | RCC_APB2ENR_AFIOEN;
 
+    /* USART1 dùng bitbang TX trên PB6 (GPIO output) */
+
     /* PA5, PA6 analog input (CNF=00 MODE=00) cho RX1, RY1 */
     GPIOA->CRL &= ~((0xFU << (5 * 4)) | (0xFU << (6 * 4)));
 
@@ -74,17 +76,21 @@ static void gpio_init(void) {
     GPIOB->CRH |=  (0x8U << ((11 - 8) * 4));
     GPIOB->ODR |=  (1U << 11);
 
-    /* PB6 USART1_TX remap, AF push-pull 50MHz (CNF=10 MODE=11 = 0xB) */
+    /* PB6 TX bitbang: output push-pull 50MHz, idle high */
     GPIOB->CRL &= ~(0xFU << (6 * 4));
-    GPIOB->CRL |=  (0xBU << (6 * 4));
+    GPIOB->CRL |=  (0x3U << (6 * 4));
+    GPIOB->BSRR = (1U << 6);
 
-    /* PB7 USART1_RX remap, input pull-up (CNF=10 MODE=00 = 0x8) */
+    /* PB7 RX (không dùng), input pull-up */
     GPIOB->CRL &= ~(0xFU << (7 * 4));
     GPIOB->CRL |=  (0x8U << (7 * 4));
     GPIOB->ODR |=  (1U << 7);
 
-    /* Remap USART1 -> PB6/PB7 */
-    AFIO->MAPR |= AFIO_MAPR_USART1_REMAP;
+    /* PA9/PA10 để input floating (tránh xung đột khi remap) */
+    GPIOA->CRH &= ~(0xFU << ((9 - 8) * 4));
+    GPIOA->CRH |=  (0x4U << ((9 - 8) * 4)); /* input floating */
+    GPIOA->CRH &= ~(0xFU << ((10 - 8) * 4));
+    GPIOA->CRH |=  (0x4U << ((10 - 8) * 4)); /* input floating */
 }
 
 static void adc1_init(void) {
@@ -117,16 +123,36 @@ static uint16_t adc1_read(uint8_t channel) {
 }
 
 static void usart1_init(void) {
-    RCC->APB2ENR |= RCC_APB2ENR_USART1EN;
-    /* 8,000,000 / 115200 = 69.44 => mantissa=69 fraction=7 => 0x457 */
-    USART1->BRR = 0x0457;
-    USART1->CR1 = 0;
-    USART1->CR1 |= USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
+    /* Bitbang UART TX trên PB6 (GPIO output push-pull) để tránh phụ thuộc remap USART. */
+    GPIOB->CRL &= ~(0xFU << (6 * 4));
+    GPIOB->CRL |=  (0x3U << (6 * 4)); /* output push-pull 50MHz */
+    GPIOB->BSRR = (1U << 6); /* idle high */
+}
+
+static void delay_bit_9600(void) {
+    /* 8MHz / 9600 = 833 cycles/bit. */
+    __asm volatile (
+        "mov r3, #275\n"
+        "1: subs r3, #1\n"
+        "bne 1b\n" ::: "r3", "cc");
 }
 
 static void usart1_putc(char c) {
-    while (!(USART1->SR & USART_SR_TXE));
-    USART1->DR = (uint16_t)c;
+    uint8_t b = (uint8_t)c;
+    __asm volatile ("cpsid i" ::: "memory");
+    /* start bit */
+    GPIOB->BRR = (1U << 6);
+    delay_bit_9600();
+    for (int i = 0; i < 8; i++) {
+        if (b & 1) GPIOB->BSRR = (1U << 6);
+        else       GPIOB->BRR  = (1U << 6);
+        b >>= 1;
+        delay_bit_9600();
+    }
+    /* stop bit */
+    GPIOB->BSRR = (1U << 6);
+    delay_bit_9600();
+    __asm volatile ("cpsie i" ::: "memory");
 }
 
 static void usart1_puts(const char *s) {
@@ -195,16 +221,22 @@ static void send_csv(const ControlData *c) {
     utoa_dec(c->sw2, b);      usart1_puts(b); usart1_puts("\n");
 }
 
+/* Global để đọc qua ST-Link/GDB dễ dàng */
+volatile ControlData g_ctrl;
+volatile uint32_t g_loop_count = 0;
+
 int main(void) {
-    ControlData ctrl;
     clock_init_8mhz_hsi();
     gpio_init();
     adc1_init();
     usart1_init();
 
+    usart1_puts("STM32_READY\n");
+
     while (1) {
-        read_controls(&ctrl);
-        send_csv(&ctrl);
+        read_controls((ControlData *)&g_ctrl);
+        send_csv((const ControlData *)&g_ctrl);
+        g_loop_count++;
         delay_ms(50); /* 20Hz */
     }
 }

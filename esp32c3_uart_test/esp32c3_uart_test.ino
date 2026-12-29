@@ -11,7 +11,7 @@
 
 static const int STM32_RX_PIN = 20; // nhận từ PB6
 static const int STM32_TX_PIN = 21; // gửi tới PB7 (dự phòng)
-static const uint32_t STM32_BAUD = 115200;
+static const uint32_t STM32_BAUD = 9600;
 
 HardwareSerial STM32Serial(1);
 
@@ -23,7 +23,7 @@ void setup() {
 
   STM32Serial.setRxBufferSize(512);
   STM32Serial.begin(STM32_BAUD, SERIAL_8N1, STM32_RX_PIN, STM32_TX_PIN);
-  Serial.println("UART STM32: RX=GPIO20 TX=GPIO21 @115200");
+  Serial.println("UART STM32: RX=GPIO20 TX=GPIO21 @9600");
   Serial.println("Dang cho du lieu...\n");
 }
 
