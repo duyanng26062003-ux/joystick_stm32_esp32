@@ -26,33 +26,18 @@ HardwareSerial STM32Serial(1);
 WiFiClientSecure secureClient;
 
 void connectWiFi() {
-  // Pattern ổn định cho ESP32-C3: reset trạng thái WiFi cũ, STA only, connect đơn giản.
-  WiFi.persistent(false);
-  WiFi.disconnect(true);   // xoá cấu hình WiFi cũ trong NVS để tránh kẹt
-  delay(100);
+  // Pattern đơn giản (kiểu TienHuynh) - ổn định trên ESP32-C3 Arduino core 3.x
   WiFi.mode(WIFI_STA);
-  delay(100);
-  // ESP32-C3 chỉ hỗ trợ 2.4GHz (b/g/n), không có 5GHz
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.print("Dang ket noi WiFi");
-  unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
-    if (millis() - start > 20000) {
-      Serial.println("\nWiFi timeout, thu lai...");
-      WiFi.disconnect(true);
-      delay(200);
-      WiFi.mode(WIFI_STA);
-      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-      start = millis();
-    }
   }
   Serial.println();
-  Serial.print("WiFi OK, IP: ");
+  Serial.println("WiFi connected");
+  Serial.print("IP: ");
   Serial.println(WiFi.localIP());
-  Serial.print("RSSI: ");
-  Serial.println(WiFi.RSSI());
 }
 
 String firebaseUrl(const char *path) {
@@ -175,9 +160,7 @@ void loop() {
   if (WiFi.status() != WL_CONNECTED && (now - lastWifiCheckMs >= 5000)) {
     lastWifiCheckMs = now;
     Serial.println("WiFi mat ket noi, dang reconnect...");
-    WiFi.disconnect(true);
-    delay(100);
-    WiFi.mode(WIFI_STA);
+    WiFi.disconnect();
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   }
 
