@@ -28,41 +28,31 @@ static void delay_cycles(volatile uint32_t n) {
 }
 
 static void delay_ms(uint32_t ms) {
-    /* xấp xỉ ở 64MHz */
-    while (ms--) delay_cycles(6400);
+    /* xấp xỉ ở 8MHz */
+    while (ms--) delay_cycles(800);
 }
 
-static void clock_init_64mhz_hsi(void) {
-    /* Dùng HSI (8MHz nội) để tránh treo nếu board Blue Pill clone không có HSE ổn định.
-     * HSI/2 = 4MHz -> PLL x16 = 64MHz.
-     */
+static void clock_init_8mhz_hsi(void) {
+    /* Dùng HSI 8MHz trực tiếp (không PLL) để đơn giản và ổn định nhất trên Blue Pill clone. */
     RCC->CR |= (1U << 0); /* HSION */
     while (!(RCC->CR & (1U << 1))); /* HSIRDY */
 
-    FLASH->ACR |= FLASH_ACR_PRFTBE;
     FLASH->ACR &= ~(3U << 0);
-    FLASH->ACR |= FLASH_ACR_LATENCY_2;
-
-    /* PLLSRC = 0 (HSI/2), PLLMUL = x16 (1111) */
-    RCC->CFGR &= ~RCC_CFGR_PLLSRC;
-    RCC->CFGR &= ~(0xFU << 18);
-    RCC->CFGR |= RCC_CFGR_PLLMULL16;
+    FLASH->ACR |= 0U; /* 0 wait state cho 0-24MHz */
 
     RCC->CFGR &= ~(0xFU << 4);
     RCC->CFGR |= RCC_CFGR_HPRE_DIV1;
     RCC->CFGR &= ~(0x7U << 8);
-    RCC->CFGR |= RCC_CFGR_PPRE1_DIV2;  /* 32MHz APB1 */
+    RCC->CFGR |= RCC_CFGR_PPRE1_DIV1;
     RCC->CFGR &= ~(0x7U << 11);
-    RCC->CFGR |= RCC_CFGR_PPRE2_DIV1;  /* 64MHz APB2 */
+    RCC->CFGR |= RCC_CFGR_PPRE2_DIV1;
     RCC->CFGR &= ~(0x3U << 14);
-    RCC->CFGR |= RCC_CFGR_ADCPRE_DIV6; /* 64/6 ~ 10.67MHz */
+    RCC->CFGR |= RCC_CFGR_ADCPRE_DIV2; /* 8/2 = 4MHz */
 
-    RCC->CR |= RCC_CR_PLLON;
-    while (!(RCC->CR & RCC_CR_PLLRDY));
-
+    /* SYSCLK = HSI */
     RCC->CFGR &= ~(3U << 0);
-    RCC->CFGR |= RCC_CFGR_SW_PLL;
-    while ((RCC->CFGR & (3U << 2)) != RCC_CFGR_SWS_PLL);
+    RCC->CFGR |= (0U << 0);
+    while ((RCC->CFGR & (3U << 2)) != (0U << 2));
 }
 
 static void gpio_init(void) {
@@ -128,8 +118,8 @@ static uint16_t adc1_read(uint8_t channel) {
 
 static void usart1_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_USART1EN;
-    /* 64,000,000 / 115200 = 555.56 => mantissa=555 fraction=9 => 0x22B9 */
-    USART1->BRR = 0x22B9;
+    /* 8,000,000 / 115200 = 69.44 => mantissa=69 fraction=7 => 0x457 */
+    USART1->BRR = 0x0457;
     USART1->CR1 = 0;
     USART1->CR1 |= USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
 }
@@ -207,7 +197,7 @@ static void send_csv(const ControlData *c) {
 
 int main(void) {
     ControlData ctrl;
-    clock_init_64mhz_hsi();
+    clock_init_8mhz_hsi();
     gpio_init();
     adc1_init();
     usart1_init();
